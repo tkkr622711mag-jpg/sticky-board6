@@ -1,0 +1,1160 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>マルチキャンバス 付箋ボード Pro Ultra Max Plus</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #f0f2f5;
+            --panel-bg: rgba(255, 255, 255, 0.96);
+            --border-color: #ccc;
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            overflow: hidden;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: var(--bg-color);
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #panel-toggle-btn {
+            position: fixed; top: 10px; left: 10px;
+            z-index: 1001; background: #fff;
+            padding: 8px 12px; border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+            border: 1px solid var(--border-color);
+            cursor: pointer; font-weight: bold; font-size: 14px;
+        }
+
+        #control-panel {
+            position: fixed; top: 50px; left: 10px;
+            z-index: 1000; background: var(--panel-bg);
+            padding: 12px; border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+            width: 280px; max-height: 80vh;
+            overflow-y: auto;
+            font-size: 14px;
+        }
+
+        .panel-section { margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px solid #eee; }
+        .panel-section:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+        
+        .section-header {
+            cursor: pointer; font-weight: bold; color: #333;
+            padding: 4px 0; user-select: none;
+        }
+        .section-header:hover { color: #007bff; }
+        .section-content { margin-top: 6px; transition: all 0.2s; }
+
+        button {
+            padding: 6px 10px; margin: 2px;
+            border: 1px solid #999; border-radius: 4px;
+            background: #fff; cursor: pointer;
+            transition: all 0.2s; font-size: inherit;
+        }
+        button:hover { background: #e1e1e1; }
+        button.active { background: #007bff; color: #fff; border-color: #0056b3; }
+
+        select, input { padding: 6px; border-radius: 4px; border: 1px solid #ccc; font-size: inherit; }
+
+        #user-list { list-style: none; padding: 0; margin: 5px 0 0 0; max-height: 120px; overflow-y: auto; }
+        .user-item { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-size: 12px; }
+        
+        .edit-user-name {
+            width: 80px; border: 1px solid transparent; background: transparent;
+            font-size: 12px; padding: 2px; font-family: inherit; color: inherit;
+        }
+        .edit-user-name:focus {
+            border-bottom: 1px solid #007bff; outline: none; background: #fff;
+        }
+        .edit-user-color {
+            width: 20px; height: 20px; padding: 0; border: 1px solid #999;
+            border-radius: 50%; cursor: pointer; background: transparent; overflow: hidden;
+        }
+        .edit-user-color::-webkit-color-swatch-wrapper { padding: 0; }
+        .edit-user-color::-webkit-color-swatch { border: none; border-radius: 50%; }
+
+        #zoom-controls {
+            position: fixed; bottom: 20px; left: 20px; z-index: 1000;
+            background: var(--panel-bg); padding: 6px; border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.15);
+            display: flex; align-items: center; gap: 6px;
+        }
+
+        #canvas-container { 
+            width: 100%; height: 100%; position: relative; 
+            cursor: grab; overflow: hidden; background: #f0f2f5;
+            touch-action: none;
+        }
+        #canvas-container:active { cursor: grabbing; }
+
+        #canvas {
+            position: absolute; width: 5000px; height: 5000px;
+            background-image: radial-gradient(#bbb 1px, transparent 0);
+            background-size: 24px 24px;
+            transform-origin: center center;
+        }
+
+        #svg-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+        #lines-group { pointer-events: auto; }
+        .clickable-line { cursor: pointer; pointer-events: auto; }
+        .clickable-line:hover { stroke: #ff4d4d !important; stroke-width: 4px !important; }
+
+        /* 付箋スタイル */
+        .sticky-note {
+            position: absolute; width: 180px; height: 150px;
+            background-color: #fffecb; border-radius: 4px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+            padding: 8px; box-sizing: border-box;
+            cursor: move; z-index: 10;
+            display: flex; flex-direction: column;
+            border: 1px solid rgba(0,0,0,0.05);
+            touch-action: none;
+        }
+        .sticky-note.selected-target, .group-box.selected-target { outline: 2px dashed #007bff; box-shadow: 0 0 8px rgba(0,123,255,0.5); }
+        .sticky-note.connecting-source { outline: 3px solid #007bff; }
+        .sticky-note.double-highlight {
+            box-shadow: 0 0 15px 5px rgba(255, 152, 0, 0.6), 0 4px 10px rgba(0,0,0,0.15); border: 1px solid #ff9800;
+        }
+
+        .note-header { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 11px; color: #666; }
+        .header-right span { margin-left: 6px; cursor: pointer; user-select: none; font-size: 16px; font-weight:bold;}
+        .header-right span:hover { color: #ff4d4d; }
+
+        .note-user-select { width: 100%; margin-bottom: 4px; font-size: 12px; padding: 2px; user-select: none; }
+        
+        .capture-user-dummy {
+            display: none; width: 100%; margin-bottom: 4px; font-size: 11px; padding: 2px 4px;
+            background: rgba(0,0,0,0.05); border-radius: 4px; box-sizing: border-box; font-weight: bold;
+        }
+
+        .note-textarea-container { width: 100%; flex-grow: 1; overflow: hidden; position: relative; }
+        .note-textarea {
+            width: 100%; height: 100%; border: none; background: transparent;
+            resize: none; font-size: 14px; outline: none; font-family: inherit;
+            box-sizing: border-box; overflow-y: hidden; padding: 0; line-height: 1.4;
+            user-select: text; -webkit-user-select: text;
+        }
+
+        /* リサイズハンドル */
+        .resize-handle {
+            position: absolute; width: 14px; height: 14px;
+            background: rgba(0,0,0,0.15); right: 0; bottom: 0;
+            cursor: se-resize; border-radius: 4px 0 0 0; z-index: 12;
+        }
+        .resize-handle:hover { background: #78909c; }
+
+        .group-box {
+            position: absolute; border: 2px dashed #78909c;
+            background-color: rgba(207, 216, 220, 0.2);
+            border-radius: 6px; z-index: 2; box-sizing: border-box;
+            cursor: move; padding: 8px; touch-action: none;
+        }
+        .group-box.selected-target { outline: 2px dashed #007bff; box-shadow: 0 0 8px rgba(0,123,255,0.5); }
+        
+        .group-header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 5px; font-size: 12px; font-weight: bold; color: #37474f;
+        }
+        .group-title-input {
+            border: none; background: transparent; font-weight: bold;
+            font-size: 14px; color: #37474f; width: 80%; outline: none;
+            user-select: text; -webkit-user-select: text;
+        }
+        .group-title-input:focus { border-bottom: 1px solid #78909c; }
+        
+        .capture-group-dummy { display: none; font-weight: bold; font-size: 14px; color: #37474f; padding-bottom: 2px; }
+        .capture-dummy { display: none; width: 100%; height: 100%; white-space: pre-wrap; word-break: break-all; box-sizing: border-box; line-height: 1.4; font-family: inherit; }
+
+        #mode-indicator {
+            position: fixed; bottom: 60px; right: 20px;
+            background: rgba(0,0,0,0.7); color: white;
+            padding: 8px 16px; border-radius: 20px;
+            font-size: 13px; pointer-events: none; display: none; z-index: 2000;
+        }
+
+        #custom-context-menu {
+            display: none; position: fixed; z-index: 3000;
+            background: #fff; border: 1px solid #ccc; border-radius: 4px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2); width: 180px;
+            padding: 5px 0; font-size: 13px;
+        }
+        .menu-item { padding: 10px 12px; cursor: pointer; user-select: none; transition: background 0.1s; }
+        .menu-item:hover { background: #007bff; color: #fff; }
+
+        #selection-marquee {
+            position: absolute; border: 1px dashed #007bff;
+            background: rgba(0, 123, 255, 0.15); pointer-events: none;
+            z-index: 2999; display: none;
+        }
+
+        @media (max-width: 768px) {
+            #control-panel { display: none; width: 250px; font-size: 13px; }
+            button, select, input { padding: 8px; font-size: 14px; }
+        }
+    </style>
+</head>
+<body>
+
+    <button id="panel-toggle-btn">⚙️ メニュー</button>
+
+    <div id="control-panel">
+        <div class="panel-section">
+            <div class="section-header">▼ キャンバス設定</div>
+            <div class="section-content">
+                <select id="select-canvas" style="width: 130px;"></select>
+                <button id="btn-add-canvas">＋新規</button>
+            </div>
+        </div>
+
+        <div class="panel-section">
+            <div class="section-header">▼ 要素の追加・結線</div>
+            <div class="section-content">
+                <div style="display: flex; gap: 2px; margin-bottom:6px;">
+                    <button id="btn-add-note" style="background: #e3f2fd; font-weight: bold; flex: 1;">＋ 付箋追加</button>
+                    <button id="btn-add-group" style="background: #efebe9; font-weight: bold; flex: 1;">＋ グループ</button>
+                </div>
+                <div style="display: flex; gap: 2px;">
+                    <button id="btn-mode-select" class="active">移動・消去</button>
+                    <button id="btn-mode-line">直線</button>
+                    <button id="btn-mode-double">二重線</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel-section">
+            <div class="section-header">▼ ユーザー設定</div>
+            <div class="section-content" style="display: none;">
+                <div style="display: flex; gap: 4px;">
+                    <input type="text" id="input-username" placeholder="名前" style="width: 70px;">
+                    <input type="color" id="input-color" value="#ffcc00" style="width: 25px; padding:0; border:none; height:32px;">
+                    <button id="btn-add-user">追加</button>
+                </div>
+                <ul id="user-list"></ul>
+            </div>
+        </div>
+
+        <div class="panel-section">
+            <div class="section-header">▼ 画像・PDF保存 / データ出力</div>
+            <div class="section-content" style="display: none;">
+                <div style="display: flex; gap: 2px; margin-bottom: 4px;">
+                    <button id="btn-export-jpeg" style="background: #e8f5e9; flex: 1;">画像で保存</button>
+                    <button id="btn-export-pdf" style="background: #fbe9e7; flex: 1;">PDFで保存</button>
+                </div>
+                <div style="display: flex; gap: 2px;">
+                    <button id="btn-export-html" style="background: #fff9c4; font-weight: bold; flex: 1;">相手に送るファイルを保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="zoom-controls">
+        <button id="btn-zoom-out" style="font-size:16px;">－</button>
+        <span id="zoom-text" style="font-size: 13px; min-width: 40px; text-align: center;">100%</span>
+        <button id="btn-zoom-in" style="font-size:16px;">＋</button>
+        <button id="btn-zoom-reset" style="font-size: 12px;">リセット</button>
+    </div>
+
+    <div id="custom-context-menu">
+        <div class="menu-item" id="ctx-copy">コピー (Ctrl+C)</div>
+        <div class="menu-item" id="ctx-paste">貼り付け (Ctrl+V)</div>
+        <div class="menu-item" id="ctx-delete" style="color: #d32f2f;">削除 (Delete)</div>
+    </div>
+
+    <div id="mode-indicator"></div>
+
+    <div id="canvas-container">
+        <div id="canvas">
+            <div id="selection-marquee"></div>
+            <svg id="svg-layer">
+                <g id="lines-group"></g>
+            </svg>
+        </div>
+    </div>
+
+    <script>
+        const STORAGE_KEY = 'sticky_canvas_app_data_v12_local';
+
+        // 相手に送るための初期埋め込みデータ（画像の状態のデータ）
+        const INITIAL_EMBEDDED_DATA = {
+            "currentCanvasId": "canvas-1",
+            "canvases": {
+                "canvas-1": {
+                    "name": "キャンバス 1",
+                    "notes": [
+                        {
+                            "id": "note-embedded-1",
+                            "x": 1050,
+                            "y": 1150,
+                            "w": 180,
+                            "h": 150,
+                            "bgColor": "rgb(255, 236, 179)",
+                            "userIndex": "0",
+                            "text": "aaaaaaaaaaaaaassssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+                            "fontSize": "11px"
+                        },
+                        {
+                            "id": "note-embedded-2",
+                            "x": 820,
+                            "y": 1500,
+                            "w": 180,
+                            "h": 150,
+                            "bgColor": "#fffecb",
+                            "userIndex": "",
+                            "text": "",
+                            "fontSize": "14px"
+                        },
+                        {
+                            "id": "note-embedded-3",
+                            "x": 1300,
+                            "y": 1480,
+                            "w": 180,
+                            "h": 150,
+                            "bgColor": "#fffecb",
+                            "userIndex": "",
+                            "text": "",
+                            "fontSize": "14px"
+                        }
+                    ],
+                    "lines": [],
+                    "groups": [
+                        {
+                            "id": "group-embedded-1",
+                            "x": 930,
+                            "y": 1020,
+                            "w": 440,
+                            "h": 410,
+                            "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        }
+                    ]
+                }
+            },
+            "users": [
+                { "name": "太郎", "color": "#ffecb3" },
+                { "name": "花子", "color": "#f8bbd0" },
+                { "name": "一郎", "color": "#c8e6c9" }
+            ],
+            "canvasX": -700,
+            "canvasY": -950,
+            "zoom": 1
+        };
+
+        let appState = {
+            currentCanvasId: "canvas-1",
+            canvases: { "canvas-1": { name: "キャンバス 1", notes: [], lines: [], groups: [] } },
+            users: [
+                { name: '太郎', color: '#ffecb3' },
+                { name: '花子', color: '#f8bbd0' },
+                { name: '一郎', color: '#c8e6c9' }
+            ],
+            mode: 'select', zoom: 1.0,
+            canvasX: -1500, canvasY: -1500,
+            isDraggingCanvas: false, isMarqueeSelecting: false,
+            startX: 0, startY: 0, marqueeStartX: 0, marqueeStartY: 0,
+            connectionSourceId: null, touchStartDist: 0, touchStartZoom: 1.0,
+            selectedElementIds: [],
+            copiedElementsData: null,
+            lastRightClickCoords: { x: 300, y: 300 },
+            longTouchTimer: null
+        };
+
+        const canvasContainer = document.getElementById('canvas-container');
+        const canvas = document.getElementById('canvas');
+        const linesGroup = document.getElementById('lines-group');
+        const modeIndicator = document.getElementById('mode-indicator');
+        const selectCanvas = document.getElementById('select-canvas');
+        const contextMenu = document.getElementById('custom-context-menu');
+        const marquee = document.getElementById('selection-marquee');
+
+        function init() {
+            loadFromStorage();
+            const r = canvasContainer.getBoundingClientRect();
+            if (appState.canvasX === -1500) {
+                appState.canvasX = -(2500 - r.width / 2);
+                appState.canvasY = -(2500 - r.height / 2);
+            }
+            updateCanvasTransform();
+            renderCanvasSelect();
+            renderUserList();
+            setupEventListeners();
+            loadCanvas(appState.currentCanvasId, false);
+        }
+
+        function saveToStorage() {
+            saveCurrentCanvasState();
+            const dataToSave = {
+                currentCanvasId: appState.currentCanvasId,
+                canvases: appState.canvases, users: appState.users,
+                canvasX: appState.canvasX, canvasY: appState.canvasY, zoom: appState.zoom
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave));
+        }
+
+        function loadFromStorage() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved) {
+                try {
+                    const parsed = JSON.parse(saved);
+                    appState.currentCanvasId = parsed.currentCanvasId || "canvas-1";
+                    appState.canvases = parsed.canvases || appState.canvases;
+                    appState.users = parsed.users || appState.users;
+                    appState.canvasX = parsed.canvasX ?? -1500;
+                    appState.canvasY = parsed.canvasY ?? -1500;
+                    appState.zoom = parsed.zoom ?? 1.0;
+                } catch(e) { console.error(e); }
+            } else {
+                // 初めて開く場合、またはデータがない場合は埋め込みデータをロード
+                appState.currentCanvasId = INITIAL_EMBEDDED_DATA.currentCanvasId;
+                appState.canvases = JSON.parse(JSON.stringify(INITIAL_EMBEDDED_DATA.canvases));
+                appState.users = JSON.parse(JSON.stringify(INITIAL_EMBEDDED_DATA.users));
+                appState.canvasX = INITIAL_EMBEDDED_DATA.canvasX;
+                appState.canvasY = INITIAL_EMBEDDED_DATA.canvasY;
+                appState.zoom = INITIAL_EMBEDDED_DATA.zoom;
+            }
+            document.getElementById('zoom-text').textContent = Math.round(appState.zoom * 100) + '%';
+        }
+
+        // 相手に送信するためのHTMLファイルを生成・保存する関数
+        function exportHTMLWithData() {
+            saveCurrentCanvasState();
+            const dataToEmbed = {
+                currentCanvasId: appState.currentCanvasId,
+                canvases: appState.canvases,
+                users: appState.users,
+                canvasX: appState.canvasX,
+                canvasY: appState.canvasY,
+                zoom: appState.zoom
+            };
+
+            // 現在のHTMLソースを取得
+            let htmlSource = document.documentElement.outerHTML;
+
+            // ソース内の INITIAL_EMBEDDED_DATA の定義部分を、現在の最新データで書き換える
+            const regex = /const INITIAL_EMBEDDED_DATA = \{[\s\S]*?\};/;
+            const newDataString = `const INITIAL_EMBEDDED_DATA = ${JSON.stringify(dataToEmbed, null, 4)};`;
+            htmlSource = htmlSource.replace(regex, newDataString);
+
+            // ファイルとしてダウンロード
+            const blob = new Blob(["<!DOCTYPE html>\n" + htmlSource], { type: "text/html;charset=utf-8;" });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "index.html";
+            link.click();
+        }
+
+        function updateCanvasTransform() {
+            canvas.style.transform = `translate(${appState.canvasX}px, ${appState.canvasY}px) scale(${appState.zoom})`;
+        }
+
+        function renderCanvasSelect() {
+            selectCanvas.innerHTML = '';
+            Object.keys(appState.canvases).forEach(id => {
+                const opt = document.createElement('option');
+                opt.value = id; opt.textContent = appState.canvases[id].name;
+                if(id === appState.currentCanvasId) opt.selected = true;
+                selectCanvas.appendChild(opt);
+            });
+        }
+
+        function loadCanvas(canvasId, shouldSaveCurrent = true) {
+            if (shouldSaveCurrent) saveCurrentCanvasState();
+            appState.currentCanvasId = canvasId;
+            document.querySelectorAll('.sticky-note, .group-box').forEach(n => n.remove());
+
+            const canvasData = appState.canvases[canvasId];
+            if (canvasData) {
+                if (canvasData.notes) canvasData.notes.forEach(n => createNote(n.x, n.y, n));
+                if (canvasData.groups) canvasData.groups.forEach(g => createGroup(g.x, g.y, g));
+            }
+            deselectAll(); drawLines();
+            if (shouldSaveCurrent) saveToStorage();
+        }
+
+        function saveCurrentCanvasState() {
+            const current = appState.canvases[appState.currentCanvasId];
+            if (!current) return;
+
+            current.notes = [];
+            document.querySelectorAll('.sticky-note').forEach(noteEl => {
+                current.notes.push({
+                    id: noteEl.id,
+                    x: parseInt(noteEl.style.left), y: parseInt(noteEl.style.top),
+                    w: parseInt(noteEl.style.width) || 180, h: parseInt(noteEl.style.height) || 150,
+                    bgColor: noteEl.style.backgroundColor,
+                    userIndex: noteEl.querySelector('.note-user-select').value,
+                    text: noteEl.querySelector('.note-textarea').value,
+                    fontSize: noteEl.querySelector('.note-textarea').style.fontSize
+                });
+            });
+
+            current.groups = [];
+            document.querySelectorAll('.group-box').forEach(gEl => {
+                current.groups.push({
+                    id: gEl.id,
+                    x: parseInt(gEl.style.left), y: parseInt(gEl.style.top),
+                    w: parseInt(gEl.style.width) || 300, h: parseInt(gEl.style.height) || 250,
+                    title: gEl.querySelector('.group-title-input').value
+                });
+            });
+        }
+
+        function selectElement(id, append = false) {
+            if (!append) deselectAll();
+            if (!appState.selectedElementIds.includes(id)) {
+                appState.selectedElementIds.push(id);
+            }
+            const el = document.getElementById(id);
+            if (el) el.classList.add('selected-target');
+        }
+
+        function deselectAll() {
+            appState.selectedElementIds = [];
+            document.querySelectorAll('.sticky-note, .group-box').forEach(n => n.classList.remove('selected-target'));
+        }
+
+        function copySelectedElements() {
+            if (appState.selectedElementIds.length === 0) return;
+            
+            let minX = Infinity, minY = Infinity;
+            const elementsToCopy = [];
+
+            appState.selectedElementIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const x = parseInt(el.style.left);
+                const y = parseInt(el.style.top);
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+
+                if (el.classList.contains('sticky-note')) {
+                    elementsToCopy.push({
+                        type: 'note', x, y,
+                        w: parseInt(el.style.width), h: parseInt(el.style.height),
+                        text: el.querySelector('.note-textarea').value,
+                        userIndex: el.querySelector('.note-user-select').value,
+                        bgColor: el.style.backgroundColor,
+                        fontSize: el.querySelector('.note-textarea').style.fontSize
+                    });
+                } else if (el.classList.contains('group-box')) {
+                    elementsToCopy.push({
+                        type: 'group', x, y,
+                        w: parseInt(el.style.width), h: parseInt(el.style.height),
+                        title: el.querySelector('.group-title-input').value
+                    });
+                }
+            });
+
+            appState.copiedElementsData = { minX, minY, elements: elementsToCopy };
+        }
+
+        function pasteElements(clientX, clientY) {
+            if (!appState.copiedElementsData) return;
+            const rect = canvas.getBoundingClientRect();
+            const pasteCanvasX = (clientX - rect.left) / appState.zoom;
+            const pasteCanvasY = (clientY - rect.top) / appState.zoom;
+
+            const offsetUX = pasteCanvasX - appState.copiedElementsData.minX;
+            const offsetUY = pasteCanvasY - appState.copiedElementsData.minY;
+
+            deselectAll();
+
+            appState.copiedElementsData.elements.forEach(item => {
+                const targetX = item.x + offsetUX;
+                const targetY = item.y + offsetUY;
+                const uniqueId = (item.type === 'note' ? 'note-' : 'group-') + Date.now() + '-' + Math.floor(Math.random() * 1000);
+
+                if (item.type === 'note') {
+                    createNote(targetX, targetY, {
+                        id: uniqueId, w: item.w, h: item.h, text: item.text,
+                        userIndex: item.userIndex, bgColor: item.bgColor, fontSize: item.fontSize
+                    });
+                } else if (item.type === 'group') {
+                    createGroup(targetX, targetY, {
+                        id: uniqueId, w: item.w, h: item.h, title: item.title
+                    });
+                }
+                selectElement(uniqueId, true);
+            });
+
+            saveToStorage();
+        }
+
+        function deleteSelectedElements() {
+            if (appState.selectedElementIds.length === 0) return;
+            const currentCanvas = appState.canvases[appState.currentCanvasId];
+
+            appState.selectedElementIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    currentCanvas.lines = currentCanvas.lines.filter(l => l.from !== id && l.to !== id);
+                    el.remove();
+                }
+            });
+            deselectAll(); drawLines(); saveToStorage();
+        }
+
+        function showContextMenu(e) {
+            e.preventDefault();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            appState.lastRightClickCoords = { x: clientX, y: clientY };
+            
+            document.getElementById('ctx-copy').style.display = (appState.selectedElementIds.length > 0) ? 'block' : 'none';
+            document.getElementById('ctx-delete').style.display = (appState.selectedElementIds.length > 0) ? 'block' : 'none';
+            document.getElementById('ctx-paste').style.display = appState.copiedElementsData ? 'block' : 'none';
+            
+            contextMenu.style.left = clientX + 'px'; contextMenu.style.top = clientY + 'px';
+            contextMenu.style.display = 'block';
+        }
+
+        function hideContextMenu() { contextMenu.style.display = 'none'; }
+
+        function createNote(x, y, data = null) {
+            const id = data ? data.id : 'note-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+            const noteEl = document.createElement('div');
+            noteEl.className = 'sticky-note'; noteEl.id = id;
+            noteEl.style.left = x + 'px'; noteEl.style.top = y + 'px';
+            noteEl.style.width = data ? data.w + 'px' : '180px';
+            noteEl.style.height = data ? data.h + 'px' : '150px';
+
+            noteEl.innerHTML = `
+                <div class="note-header">
+                    <span class="drag-handle">📌</span>
+                    <div class="header-right"><span class="delete-btn" title="削除">×</span></div>
+                </div>
+                <select class="note-user-select"></select>
+                <div class="capture-user-dummy"></div>
+                <div class="note-textarea-container">
+                    <textarea class="note-textarea" placeholder="文章を入力..."></textarea>
+                    <div class="capture-dummy"></div>
+                </div>
+                <div class="resize-handle"></div>
+            `;
+
+            const selectEl = noteEl.querySelector('.note-user-select');
+            const textarea = noteEl.querySelector('.note-textarea');
+            updateSelectOptions(selectEl);
+
+            if (data) {
+                selectEl.value = data.userIndex; textarea.value = data.text;
+                noteEl.style.backgroundColor = data.bgColor || '#fffecb';
+                if(data.fontSize) textarea.style.fontSize = data.fontSize;
+            }
+
+            selectEl.addEventListener('change', (e) => {
+                const userIdx = e.target.value;
+                noteEl.style.backgroundColor = userIdx !== "" ? appState.users[userIdx].color : '#fffecb';
+                saveToStorage();
+            });
+
+            textarea.addEventListener('input', () => { autoShrinkFont(textarea); saveToStorage(); });
+            textarea.addEventListener('focus', () => selectElement(id, false));
+
+            noteEl.querySelector('.delete-btn').addEventListener('click', (e) => { e.stopPropagation(); selectElement(id); deleteSelectedElements(); });
+            noteEl.addEventListener('contextmenu', (e) => { e.stopPropagation(); if(!appState.selectedElementIds.includes(id)) selectElement(id); showContextMenu(e); });
+            noteEl.addEventListener('click', (e) => { 
+                e.stopPropagation(); 
+                if (appState.mode === 'line' || appState.mode === 'double') {
+                    handleNoteClickForConnection(id); 
+                } else {
+                    selectElement(id, e.shiftKey);
+                }
+            });
+
+            setupDragAndTouch(noteEl, false);
+            canvas.appendChild(noteEl);
+            setTimeout(() => autoShrinkFont(textarea), 10);
+            if (!data) saveToStorage();
+        }
+
+        function createGroup(x, y, data = null) {
+            const id = data ? data.id : 'group-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+            const gEl = document.createElement('div');
+            gEl.className = 'group-box'; gEl.id = id;
+            gEl.style.left = x + 'px'; gEl.style.top = y + 'px';
+            gEl.style.width = data ? data.w + 'px' : '300px';
+            gEl.style.height = data ? data.h + 'px' : '250px';
+
+            gEl.innerHTML = `
+                <div class="group-header">
+                    <input type="text" class="group-title-input" placeholder="グループ見出し...">
+                    <div class="capture-group-dummy"></div>
+                    <span class="delete-btn" style="cursor:pointer; font-size:16px;" title="削除">×</span>
+                </div>
+                <div class="resize-handle"></div>
+            `;
+
+            const titleInput = gEl.querySelector('.group-title-input');
+            if (data) titleInput.value = data.title;
+            titleInput.addEventListener('input', () => saveToStorage());
+
+            gEl.querySelector('.delete-btn').addEventListener('click', (e) => { e.stopPropagation(); gEl.remove(); saveToStorage(); });
+            gEl.addEventListener('contextmenu', (e) => { e.stopPropagation(); if(!appState.selectedElementIds.includes(id)) selectElement(id); showContextMenu(e); });
+            gEl.addEventListener('click', (e) => { e.stopPropagation(); selectElement(id, e.shiftKey); });
+
+            setupDragAndTouch(gEl, true);
+            canvas.appendChild(gEl);
+            if (!data) saveToStorage();
+        }
+
+        function setupDragAndTouch(el, isGroup = false) {
+            let isMoving = false; let isResizing = false;
+            let startX, startY, startW, startH;
+            let initialOffsets = [];
+
+            const onStart = (e) => {
+                const target = e.target;
+                if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.classList.contains('delete-btn') || target.classList.contains('group-title-input')) return;
+                if (appState.mode !== 'select') return;
+                if (e.button === 2) return;
+
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                if (target.classList.contains('resize-handle')) {
+                    isResizing = true;
+                    startX = clientX; startY = clientY;
+                    startW = parseInt(el.style.width); startH = parseInt(el.style.height);
+                    if(e.cancelable) e.preventDefault();
+                } else {
+                    isMoving = true;
+                    if (!appState.selectedElementIds.includes(el.id)) {
+                        selectElement(el.id, e.shiftKey);
+                    }
+                    
+                    initialOffsets = [];
+                    appState.selectedElementIds.forEach(id => {
+                        const selEl = document.getElementById(id);
+                        if(selEl) {
+                            selEl.style.zIndex = 100;
+                            initialOffsets.push({
+                                id: id,
+                                offsetX: (clientX / appState.zoom) - selEl.offsetLeft,
+                                offsetY: (clientY / appState.zoom) - selEl.offsetTop
+                            });
+                        }
+                    });
+                }
+                e.stopPropagation();
+            };
+
+            const onMove = (e) => {
+                if (!isMoving && !isResizing) return;
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                if (isResizing) {
+                    el.style.width = Math.max(120, startW + (clientX - startX) / appState.zoom) + 'px';
+                    el.style.height = Math.max(100, startH + (clientY - startY) / appState.zoom) + 'px';
+                    if (!isGroup) autoShrinkFont(el.querySelector('.note-textarea'));
+                    drawLines();
+                } else if (isMoving) {
+                    initialOffsets.forEach(offset => {
+                        const moveEl = document.getElementById(offset.id);
+                        if(moveEl) {
+                            moveEl.style.left = ((clientX / appState.zoom) - offset.offsetX) + 'px';
+                            moveEl.style.top = ((clientY / appState.zoom) - offset.offsetY) + 'px';
+                        }
+                    });
+                    drawLines();
+                }
+            };
+
+            const onEnd = () => {
+                if (isMoving || isResizing) {
+                    isMoving = false; isResizing = false;
+                    appState.selectedElementIds.forEach(id => {
+                        const selEl = document.getElementById(id);
+                        if(selEl) selEl.style.zIndex = selEl.classList.contains('group-box') ? 2 : 10;
+                    });
+                    saveToStorage();
+                }
+            };
+
+            el.addEventListener('mousedown', onStart);
+            el.addEventListener('touchstart', onStart, {passive:false});
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('touchmove', onMove, {passive:false});
+            document.addEventListener('mouseup', onEnd);
+            document.addEventListener('touchend', onEnd);
+        }
+
+        function handleNoteClickForConnection(id) {
+            if (!appState.connectionSourceId) {
+                appState.connectionSourceId = id;
+                document.getElementById(id).classList.add('connecting-source');
+            } else {
+                const fromId = appState.connectionSourceId; const toId = id;
+                const currentCanvas = appState.canvases[appState.currentCanvasId];
+
+                if (fromId !== toId) {
+                    const exists = currentCanvas.lines.some(l => 
+                        ((l.from === fromId && l.to === toId) || (l.from === toId && l.to === fromId)) && l.type === appState.mode
+                    );
+                    if (!exists) {
+                        currentCanvas.lines.push({ id: 'line-' + Date.now(), from: fromId, to: toId, type: appState.mode });
+                        drawLines(); saveToStorage();
+                    }
+                }
+                cancelConnection(); setMode('select');
+            }
+        }
+
+        function removeLine(lineId) {
+            if(appState.mode === 'select') {
+                const currentCanvas = appState.canvases[appState.currentCanvasId];
+                currentCanvas.lines = currentCanvas.lines.filter(l => l.id !== lineId);
+                drawLines(); saveToStorage();
+            }
+        }
+
+        function drawLines() {
+            linesGroup.innerHTML = '';
+            const currentCanvas = appState.canvases[appState.currentCanvasId];
+            document.querySelectorAll('.sticky-note').forEach(n => n.classList.remove('double-highlight'));
+            if(!currentCanvas || !currentCanvas.lines) return;
+
+            currentCanvas.lines.forEach(line => {
+                const elFrom = document.getElementById(line.from);
+                const elTo = document.getElementById(line.to);
+                if (!elFrom || !elTo) return;
+
+                if (line.type === 'double') { elFrom.classList.add('double-highlight'); elTo.classList.add('double-highlight'); }
+
+                const x1 = elFrom.offsetLeft + elFrom.offsetWidth / 2;
+                const y1 = elFrom.offsetTop + elFrom.offsetHeight / 2;
+                const x2 = elTo.offsetLeft + elTo.offsetWidth / 2;
+                const y2 = elTo.offsetTop + elTo.offsetHeight / 2;
+                const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+
+                if (line.type === 'line') {
+                    const svgLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    svgLine.setAttribute('x1', x1); svgLine.setAttribute('y1', y1);
+                    svgLine.setAttribute('x2', x2); svgLine.setAttribute('y2', y2);
+                    svgLine.setAttribute('stroke', '#555'); svgLine.setAttribute('stroke-width', '2');
+                    svgLine.setAttribute('class', 'clickable-line');
+                    svgLine.addEventListener('click', (e) => { e.stopPropagation(); removeLine(line.id); });
+                    g.appendChild(svgLine);
+                } else {
+                    const dx = x2 - x1; const dy = y2 - y1; const len = Math.sqrt(dx * dx + dy * dy);
+                    if (len === 0) return;
+                    const nx = -dy / len; const ny = dx / len; const offset = 4;
+
+                    const clickTarget = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    clickTarget.setAttribute('x1', x1); clickTarget.setAttribute('y1', y1);
+                    clickTarget.setAttribute('x2', x2); clickTarget.setAttribute('y2', y2);
+                    clickTarget.setAttribute('stroke', 'transparent'); clickTarget.setAttribute('stroke-width', '14');
+                    clickTarget.setAttribute('class', 'clickable-line');
+                    clickTarget.addEventListener('click', (e) => { e.stopPropagation(); removeLine(line.id); });
+                    g.appendChild(clickTarget);
+
+                    const l1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    l1.setAttribute('x1', x1 + nx * offset); l1.setAttribute('y1', y1 + ny * offset);
+                    l1.setAttribute('x2', x2 + nx * offset); l1.setAttribute('y2', y2 + ny * offset);
+                    l1.setAttribute('stroke', '#ff9800'); l1.setAttribute('stroke-width', '2');
+                    g.appendChild(l1);
+
+                    const l2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    l2.setAttribute('x1', x1 - nx * offset); l2.setAttribute('y1', y1 - ny * offset);
+                    l2.setAttribute('x2', x2 - nx * offset); l2.setAttribute('y2', y2 - ny * offset);
+                    l2.setAttribute('stroke', '#ff9800'); l2.setAttribute('stroke-width', '2');
+                    g.appendChild(l2);
+                }
+                linesGroup.appendChild(g);
+            });
+        }
+
+        function renderUserList() {
+            const listEl = document.getElementById('user-list'); listEl.innerHTML = '';
+            appState.users.forEach((user, index) => {
+                const li = document.createElement('li'); li.className = 'user-item';
+                li.innerHTML = `
+                    <div style="display: flex; align-items: center; gap: 6px;">
+                        <input type="color" class="edit-user-color" value="${user.color}" title="色を変更" onchange="updateUser(${index}, 'color', this.value)">
+                        <input type="text" class="edit-user-name" value="${user.name}" title="名前を変更" onchange="updateUser(${index}, 'name', this.value)">
+                    </div>
+                    <span class="delete-btn" style="cursor:pointer;" onclick="deleteUser(${index})">×</span>
+                `;
+                listEl.appendChild(li);
+            });
+            document.querySelectorAll('.note-user-select').forEach(select => {
+                const val = select.value; updateSelectOptions(select); select.value = val;
+            });
+        }
+
+        window.updateUser = function(index, key, value) {
+            appState.users[index][key] = value;
+            if (key === 'name') {
+                document.querySelectorAll('.note-user-select').forEach(select => {
+                    const val = select.value; updateSelectOptions(select); select.value = val;
+                });
+            } else if (key === 'color') {
+                document.querySelectorAll('.sticky-note').forEach(note => {
+                    const select = note.querySelector('.note-user-select');
+                    if (select.value !== "" && parseInt(select.value) === index) {
+                        note.style.backgroundColor = value;
+                    }
+                });
+            }
+            saveToStorage();
+        };
+
+        function updateSelectOptions(selectEl) {
+            selectEl.innerHTML = '<option value="">-- 人・色を選択 --</option>';
+            appState.users.forEach((user, idx) => {
+                const opt = document.createElement('option'); opt.value = idx; opt.textContent = user.name; selectEl.appendChild(opt);
+            });
+        }
+
+        window.deleteUser = function(index) { appState.users.splice(index, 1); renderUserList(); saveToStorage(); }
+
+        function changeZoom(amount, isRelative = true) {
+            if (isRelative) appState.zoom += amount; else appState.zoom = amount;
+            appState.zoom = Math.min(3.0, Math.max(0.15, appState.zoom));
+            document.getElementById('zoom-text').textContent = Math.round(appState.zoom * 100) + '%';
+            updateCanvasTransform();
+        }
+
+        function setMode(mode) {
+            appState.mode = mode;
+            document.getElementById('btn-mode-select').classList.toggle('active', mode === 'select');
+            document.getElementById('btn-mode-line').classList.toggle('active', mode === 'line');
+            document.getElementById('btn-mode-double').classList.toggle('active', mode === 'double');
+            if (mode === 'select') { modeIndicator.style.display = 'none'; cancelConnection(); } 
+            else { modeIndicator.style.display = 'block'; modeIndicator.textContent = mode === 'line' ? 'モード: 直線接続' : 'モード: 二重線接続'; }
+        }
+        function cancelConnection() {
+            if (appState.connectionSourceId) {
+                const prevSrc = document.getElementById(appState.connectionSourceId);
+                if (prevSrc) prevSrc.classList.remove('connecting-source');
+                appState.connectionSourceId = null;
+            }
+        }
+        function autoShrinkFont(textarea) {
+            let fontSize = 14; textarea.style.fontSize = fontSize + 'px';
+            while (textarea.scrollHeight > textarea.clientHeight && fontSize > 8) { fontSize -= 0.5; textarea.style.fontSize = fontSize + 'px'; }
+        }
+
+        function prepareForCapture() {
+            document.querySelectorAll('.sticky-note').forEach(note => {
+                const ta = note.querySelector('.note-textarea');
+                const dummyText = note.querySelector('.capture-dummy');
+                const select = note.querySelector('.note-user-select');
+                const dummyUser = note.querySelector('.capture-user-dummy');
+                dummyText.style.fontSize = ta.style.fontSize; dummyText.textContent = ta.value;
+                ta.style.display = 'none'; dummyText.style.display = 'block';
+                if (select.value !== "") { dummyUser.textContent = select.options[select.selectedIndex].text; dummyUser.style.display = 'block'; } else { dummyUser.style.display = 'none'; }
+                select.style.display = 'none';
+            });
+            document.querySelectorAll('.group-box').forEach(group => {
+                const input = group.querySelector('.group-title-input');
+                const dummyGroup = group.querySelector('.capture-group-dummy');
+                dummyGroup.textContent = input.value; input.style.display = 'none'; dummyGroup.style.display = 'block';
+            });
+        }
+
+        function rollbackAfterCapture() {
+            document.querySelectorAll('.sticky-note').forEach(note => {
+                note.querySelector('.note-textarea').style.display = 'block'; note.querySelector('.capture-dummy').style.display = 'none';
+                note.querySelector('.note-user-select').style.display = 'block'; note.querySelector('.capture-user-dummy').style.display = 'none';
+            });
+            document.querySelectorAll('.group-box').forEach(group => { group.querySelector('.group-title-input').style.display = 'block'; group.querySelector('.capture-group-dummy').style.display = 'none'; });
+        }
+
+        function exportCanvas(type) {
+            document.getElementById('control-panel').style.display = 'none';
+            document.getElementById('panel-toggle-btn').style.display = 'none';
+            document.getElementById('zoom-controls').style.display = 'none';
+            prepareForCapture();
+
+            html2canvas(canvasContainer, { useCORS: true, scale: 2, backgroundColor: '#f0f2f5' }).then(resultCanvas => {
+                document.getElementById('panel-toggle-btn').style.display = 'block'; document.getElementById('zoom-controls').style.display = 'flex';
+                rollbackAfterCapture();
+                const canvasName = appState.canvases[appState.currentCanvasId].name;
+                if (type === 'jpeg') {
+                    const link = document.createElement('a'); link.download = `${canvasName}.jpg`; link.href = resultCanvas.toDataURL('image/jpeg', 0.9); link.click();
+                } else {
+                    const imgData = resultCanvas.toDataURL('image/jpeg', 1.0); const { jsPDF } = window.jspdf;
+                    const orientation = resultCanvas.width > resultCanvas.height ? 'l' : 'p';
+                    const pdf = new jsPDF(orientation, 'px', [resultCanvas.width / 2, resultCanvas.height / 2]);
+                    pdf.addImage(imgData, 'JPEG', 0, 0, resultCanvas.width / 2, resultCanvas.height / 2);
+                    pdf.save(`${canvasName}.pdf`);
+                }
+            }).catch(() => {
+                document.getElementById('panel-toggle-btn').style.display = 'block'; document.getElementById('zoom-controls').style.display = 'flex'; rollbackAfterCapture();
+                alert('出力に失敗しました。');
+            });
+        }
+
+        function setupEventListeners() {
+            const panelToggleBtn = document.getElementById('panel-toggle-btn');
+            const controlPanel = document.getElementById('control-panel');
+            panelToggleBtn.addEventListener('click', () => { controlPanel.style.display = controlPanel.style.display === 'none' ? 'block' : 'none'; });
+
+            document.querySelectorAll('.section-header').forEach(header => {
+                header.addEventListener('click', () => {
+                    const content = header.nextElementSibling; content.style.display = (content.style.display === 'none') ? 'block' : 'none';
+                    header.textContent = content.style.display === 'none' ? header.textContent.replace('▼', '▶') : header.textContent.replace('▶', '▼');
+                });
+            });
+
+            const onCanvasStart = (e) => {
+                if (e.button === 2) return;
+                hideContextMenu();
+                const isShiftKey = e.shiftKey;
+                const isBackground = (e.target === canvasContainer || e.target === canvas || e.target === document.getElementById('svg-layer'));
+                if (!isBackground) return;
+
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                const rect = canvas.getBoundingClientRect();
+
+                if (isShiftKey || appState.mode === 'marquee_forced') {
+                    appState.isMarqueeSelecting = true; appState.isDraggingCanvas = false;
+                    appState.marqueeStartX = (clientX - rect.left) / appState.zoom;
+                    appState.marqueeStartY = (clientY - rect.top) / appState.zoom;
+                    marquee.style.left = appState.marqueeStartX + 'px'; marquee.style.top = appState.marqueeStartY + 'px';
+                    marquee.style.width = '0px'; marquee.style.height = '0px'; marquee.style.display = 'block';
+                    deselectAll();
+                } else {
+                    if (e.touches && e.touches.length === 2) {
+                        appState.isDraggingCanvas = false;
+                        const dx = e.touches[0].clientX - e.touches[1].clientX; const dy = e.touches[0].clientY - e.touches[1].clientY;
+                        appState.touchStartDist = Math.sqrt(dx * dx + dy * dy); appState.touchStartZoom = appState.zoom;
+                    } else {
+                        appState.isDraggingCanvas = true; appState.isMarqueeSelecting = false;
+                        appState.startX = clientX - appState.canvasX; appState.startY = clientY - appState.canvasY;
+                    }
+                }
+            };
+
+            const onCanvasMove = (e) => {
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                const rect = canvas.getBoundingClientRect();
+
+                if (appState.isMarqueeSelecting) {
+                    if(e.cancelable) e.preventDefault();
+                    const currentX = (clientX - rect.left) / appState.zoom;
+                    const currentY = (clientY - rect.top) / appState.zoom;
+                    const x = Math.min(appState.marqueeStartX, currentX); const y = Math.min(appState.marqueeStartY, currentY);
+                    const w = Math.abs(appState.marqueeStartX - currentX); const h = Math.abs(appState.marqueeStartY - currentY);
+                    marquee.style.left = x + 'px'; marquee.style.top = y + 'px'; marquee.style.width = w + 'px'; marquee.style.height = h + 'px';
+
+                    document.querySelectorAll('.sticky-note, .group-box').forEach(el => {
+                        const elX = parseInt(el.style.left); const elY = parseInt(el.style.top);
+                        if (elX >= x && elX <= x + w && elY >= y && elY <= y + h) { selectElement(el.id, true); } 
+                        else { const idx = appState.selectedElementIds.indexOf(el.id); if (idx > -1) { appState.selectedElementIds.splice(idx, 1); el.classList.remove('selected-target'); } }
+                    });
+                } else if (e.touches && e.touches.length === 2) {
+                    if(e.cancelable) e.preventDefault();
+                    const dx = e.touches[0].clientX - e.touches[1].clientX; const dy = e.touches[0].clientY - e.touches[1].clientY;
+                    changeZoom(appState.touchStartZoom * (Math.sqrt(dx * dx + dy * dy) / appState.touchStartDist), false);
+                } else if (appState.isDraggingCanvas) {
+                    if(e.cancelable) e.preventDefault();
+                    appState.canvasX = clientX - appState.startX; appState.canvasY = clientY - appState.startY;
+                    updateCanvasTransform();
+                }
+            };
+
+            const onCanvasEnd = () => {
+                if (appState.isMarqueeSelecting) { appState.isMarqueeSelecting = false; marquee.style.display = 'none'; }
+                if (appState.isDraggingCanvas) { appState.isDraggingCanvas = false; saveToStorage(); }
+            };
+
+            canvasContainer.addEventListener('mousedown', onCanvasStart);
+            canvasContainer.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 1 && (e.target === canvasContainer || e.target === canvas)) {
+                    appState.longTouchTimer = setTimeout(() => { appState.mode = 'marquee_forced'; onCanvasStart(e); }, 600);
+                }
+                onCanvasStart(e);
+            }, {passive:false});
+
+            document.addEventListener('mousemove', onCanvasMove);
+            document.addEventListener('touchmove', onCanvasMove, {passive:false});
+            document.addEventListener('mouseup', onCanvasEnd);
+            document.addEventListener('touchend', () => { clearTimeout(appState.longTouchTimer); if(appState.mode === 'marquee_forced') appState.mode = 'select'; onCanvasEnd(); });
+            
+            canvasContainer.addEventListener('contextmenu', (e) => {
+                if(e.target === canvasContainer || e.target === canvas || e.target === document.getElementById('svg-layer')){ showContextMenu(e); }
+            });
+
+            document.addEventListener('click', (e) => { if(!e.target.closest('#custom-context-menu')) hideContextMenu(); });
+            canvasContainer.addEventListener('wheel', (e) => { e.preventDefault(); changeZoom(e.deltaY < 0 ? 0.05 : -0.05); }, { passive: false });
+
+            // キーボードショートカット
+            document.addEventListener('keydown', (e) => {
+                const activeTag = document.activeElement.tagName;
+                if (activeTag === 'TEXTAREA' || activeTag === 'INPUT') return;
+
+                const isCmdOrCtrl = e.ctrlKey || e.metaKey;
+                const key = e.key.toLowerCase();
+
+                if (isCmdOrCtrl && key === 'c') {
+                    e.preventDefault();
+                    copySelectedElements();
+                }
+                if (isCmdOrCtrl && key === 'v') {
+                    e.preventDefault();
+                    const r = canvasContainer.getBoundingClientRect();
+                    const pasteX = appState.lastRightClickCoords ? appState.lastRightClickCoords.x : (r.left + r.width / 2);
+                    const pasteY = appState.lastRightClickCoords ? appState.lastRightClickCoords.y : (r.top + r.height / 2);
+                    pasteElements(pasteX, pasteY);
+                }
+                if (e.key === 'Delete' || e.key === 'Backspace') {
+                    e.preventDefault();
+                    deleteSelectedElements();
+                }
+            });
+
+            document.getElementById('ctx-copy').addEventListener('click', () => copySelectedElements());
+            document.getElementById('ctx-paste').addEventListener('click', () => pasteElements(appState.lastRightClickCoords.x, appState.lastRightClickCoords.y));
+            document.getElementById('ctx-delete').addEventListener('click', () => deleteSelectedElements());
+
+            document.getElementById('btn-add-note').addEventListener('click', () => {
+                const r = canvasContainer.getBoundingClientRect();
+                createNote(-appState.canvasX + (r.width/2/appState.zoom) - 90, -appState.canvasY + (r.height/2/appState.zoom) - 75);
+            });
+            document.getElementById('btn-add-group').addEventListener('click', () => {
+                const r = canvasContainer.getBoundingClientRect();
+                createGroup(-appState.canvasX + (r.width/2/appState.zoom) - 150, -appState.canvasY + (r.height/2/appState.zoom) - 125);
+            });
+            selectCanvas.addEventListener('change', (e) => loadCanvas(e.target.value, true));
+            document.getElementById('btn-add-canvas').addEventListener('click', () => {
+                const name = prompt("キャンバス名:", "キャンバス " + (Object.keys(appState.canvases).length + 1));
+                if (!name) return;
+                const newId = "canvas-" + Date.now();
+                appState.canvases[newId] = { name, notes: [], lines: [], groups: [] };
+                renderCanvasSelect(); loadCanvas(newId, true);
+            });
+
+            document.getElementById('btn-mode-select').addEventListener('click', () => setMode('select'));
+            document.getElementById('btn-mode-line').addEventListener('click', () => setMode('line'));
+            document.getElementById('btn-mode-double').addEventListener('click', () => setMode('double'));
+            document.getElementById('btn-zoom-in').addEventListener('click', () => changeZoom(0.1));
+            document.getElementById('btn-zoom-out').addEventListener('click', () => changeZoom(-0.1));
+            document.getElementById('btn-zoom-reset').addEventListener('click', () => changeZoom(1.0, false));
+            document.getElementById('btn-export-jpeg').addEventListener('click', () => exportCanvas('jpeg'));
+            document.getElementById('btn-export-pdf').addEventListener('click', () => exportCanvas('pdf'));
+            
+            // 相手に送るファイル保存ボタンのイベントを追加
+            document.getElementById('btn-export-html').addEventListener('click', () => exportHTMLWithData());
+
+            document.getElementById('btn-add-user').addEventListener('click', () => {
+                const nameIn = document.getElementById('input-username'); const name = nameIn.value.trim();
+                if (!name) return alert('名前を入力してください');
+                appState.users.push({ name, color: document.getElementById('input-color').value });
+                renderUserList(); nameIn.value = ''; saveToStorage();
+            });
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
